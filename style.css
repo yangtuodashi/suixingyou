@@ -50,3 +50,5 @@
 .xx-log-item:first-child { border-top: none; }
 .xx-log-raw { white-space: pre-wrap; word-break: break-word; font-size: 0.8em; max-height: 180px; overflow-y: auto; margin: 3px 0 0; padding: 4px; background: rgba(127,127,127,0.08); border-radius: 4px; }
 .xx-root input[type="number"].xx-floor-input { width: 4.5em; padding: 2px 4px; background: rgba(127,127,127,0.12); border: 1px solid var(--SmartThemeBorderColor, #555); border-radius: 4px; color: inherit; font: inherit; }
+.xx-version { font-weight: 400; font-size: 0.78em; color: var(--SmartThemeEmColor, #999); }
+.xx-root input[type="text"].xx-range-input { width: 12em; padding: 2px 4px; background: rgba(127,127,127,0.12); border: 1px solid var(--SmartThemeBorderColor, #555); border-radius: 4px; color: inherit; font: inherit; }

@@ -4,6 +4,7 @@
  */
 
 const MODULE_ID = 'xingxing';
+const PLUGIN_VERSION = '0.1.1';
 const LIB_FILENAME = 'xingxing-library.json';
 const LIB_URL = '/user/files/' + LIB_FILENAME;
 const FALLBACK_KEY = 'xingxing_library_fallback';
@@ -60,11 +61,15 @@ const DEFAULT_SETTINGS = {
     scanSourceRecentFloors: 20,
     scanSourceCard: false,
     scanSourceWorld: false,
+    scanSourceRanges: false,
+    scanSourceRangeText: '',
     enrichSourceChatAll: false,
     enrichSourceRecentChat: true,
     enrichSourceRecentFloors: 20,
     enrichSourceCard: false,
     enrichSourceWorld: false,
+    enrichSourceRanges: false,
+    enrichSourceRangeText: '',
 };
 const AI_MAX_TOKENS = 8192;
 
@@ -395,8 +400,11 @@ function getSettings() {
     const maxOutNum = Number(s.maxOutputTokens);
     if (!Number.isFinite(maxOutNum) || maxOutNum < 256) s.maxOutputTokens = AI_MAX_TOKENS;
     else s.maxOutputTokens = Math.floor(maxOutNum);
-    for (const key of ['scanSourceChatAll', 'scanSourceRecentChat', 'scanSourceCard', 'scanSourceWorld', 'enrichSourceChatAll', 'enrichSourceRecentChat', 'enrichSourceCard', 'enrichSourceWorld']) {
+    for (const key of ['scanSourceChatAll', 'scanSourceRecentChat', 'scanSourceCard', 'scanSourceWorld', 'scanSourceRanges', 'enrichSourceChatAll', 'enrichSourceRecentChat', 'enrichSourceCard', 'enrichSourceWorld', 'enrichSourceRanges']) {
         s[key] = !!s[key];
+    }
+    for (const key of ['scanSourceRangeText', 'enrichSourceRangeText']) {
+        if (typeof s[key] !== 'string') s[key] = '';
     }
     for (const key of ['scanSourceRecentFloors', 'enrichSourceRecentFloors']) {
         const n = Number(s[key]);
@@ -730,11 +738,34 @@ function getCardSource() {
     return { text: parts.join('\n\n'), names: list.map(ch => ch.name).filter(Boolean) };
 }
 
-function collectChatSource({ recentFloors = null } = {}) {
+function parseFloorRanges(text) {
+    const parts = String(text || '').split(/[,\s，、;；]+/).map(s => s.trim()).filter(Boolean);
+    const ranges = [];
+    for (const part of parts) {
+        const m = part.match(/^(\d+)(?:-(\d+))?$/);
+        if (!m) continue;
+        let a = Number(m[1]);
+        let b = m[2] ? Number(m[2]) : a;
+        if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
+        if (a > b) { const t = a; a = b; b = t; }
+        if (a < 1) a = 1;
+        ranges.push([a, b]);
+    }
+    return ranges;
+}
+
+function collectChatSource({ recentFloors = null, ranges = null } = {}) {
     const c = ctx();
     let all = Array.isArray(c.chat) ? c.chat : [];
     let scopeNote = '';
-    if (recentFloors && Number(recentFloors) > 0) {
+    if (Array.isArray(ranges) && ranges.length) {
+        const keep = new Set();
+        for (const [a, b] of ranges) {
+            for (let i = Math.max(1, a); i <= Math.min(all.length, b); i++) keep.add(i - 1);
+        }
+        all = all.filter((_, idx) => keep.has(idx));
+        scopeNote = '指定楼层，';
+    } else if (recentFloors && Number(recentFloors) > 0) {
         const n = Math.max(1, Math.floor(Number(recentFloors)));
         all = all.slice(-n);
         scopeNote = '最近 ' + n + ' 层，';
@@ -751,6 +782,13 @@ function collectChatSource({ recentFloors = null } = {}) {
 }
 
 function getChatSourceForSelection(src) {
+    if (src && src.ranges) {
+        const ranges = parseFloorRanges(src.rangeText);
+        if (!ranges.length) return { text: '', count: 0, blocks: [], scopeNote: '' };
+        const s = collectChatSource({ ranges });
+        s.scopeNote = '指定楼层（' + String(src.rangeText || '').trim() + '），';
+        return s;
+    }
     if (src && src.recentChat) {
         const n = Math.max(1, Math.floor(Number(src.recentFloors) || 20));
         const s = collectChatSource({ recentFloors: n });
@@ -771,6 +809,8 @@ function getSourceState(kind) {
             recentFloors: Math.max(1, Math.floor(Number(s[kind + 'SourceRecentFloors']) || 20)),
             card: !!s[kind + 'SourceCard'],
             world: !!s[kind + 'SourceWorld'],
+            ranges: !!s[kind + 'SourceRanges'],
+            rangeText: String(s[kind + 'SourceRangeText'] || ''),
             worlds: null,
         };
     }
@@ -785,6 +825,8 @@ function saveSourceSettings(kind, src) {
     s[kind + 'SourceRecentFloors'] = Number.isFinite(n) && n >= 1 ? n : 20;
     s[kind + 'SourceCard'] = !!src.card;
     s[kind + 'SourceWorld'] = !!src.world;
+    s[kind + 'SourceRanges'] = !!src.ranges;
+    s[kind + 'SourceRangeText'] = String(src.rangeText || '').trim();
     persistSettings();
 }
 
@@ -798,12 +840,13 @@ function buildSourceSelectorHtml(kind, src, cardNames, worldNames, activeWorlds)
         '<div class="xx-section-title">' + (kind === 'scan' ? '扫描来源' : '参考资料') + '</div>',
         '<label class="xx-check"><input type="checkbox" id="' + p + '-chatall"' + (src.chatAll ? ' checked' : '') + '> 聊天正文（全部消息）</label>',
         '<label class="xx-check"><input type="checkbox" id="' + p + '-recent"' + (src.recentChat ? ' checked' : '') + '> 最近聊天：<input id="' + p + '-floors" type="number" min="1" step="1" value="' + esc(String(src.recentFloors)) + '" class="xx-floor-input"> 层</label>',
+        '<label class="xx-check"><input type="checkbox" id="' + p + '-ranges"' + (src.ranges ? ' checked' : '') + '> 指定楼层：<input id="' + p + '-ranges-input" type="text" value="' + esc(src.rangeText || '') + '" class="xx-floor-input xx-range-input" placeholder="如 1-26 7-48"></label>',
         '<label class="xx-check"><input type="checkbox" id="' + p + '-card"' + (src.card ? ' checked' : '') + (cardNames.length ? '' : ' disabled') + '> 角色卡：' + esc(cardNames.join('、') || '当前没有打开角色卡') + '</label>',
         '<label class="xx-check"><input type="checkbox" id="' + p + '-world"' + (src.world ? ' checked' : '') + (worldNames.length ? '' : ' disabled') + '> 世界书</label>',
         '<div id="' + p + '-worldlist" class="xx-wi-list' + (src.world ? '' : ' xx-hidden') + '">',
         worldNames.map(n => '<label class="xx-check xx-small"><input type="checkbox" class="' + p + '-world-check" value="' + esc(n) + '"' + (src.worlds.includes(n) ? ' checked' : '') + '> ' + esc(n) + '</label>').join(''),
         '</div>',
-        '<div class="xx-muted xx-small-line">「最近聊天」和「聊天正文（全部）」只能二选一；都不勾选就只用角色卡/世界书。N 层 = 从当前聊天最底部往上数 N 条消息。</div>',
+        '<div class="xx-muted xx-small-line">「聊天正文（全部）」「最近聊天」「指定楼层」三选一；都不勾选就只用角色卡/世界书。N 层 = 从当前聊天最底部往上数 N 条消息；指定楼层从最顶部第 1 条开始数，支持 1-26、7-48、单层如 5，用空格或逗号分隔。</div>',
     ].join('\n');
 }
 
@@ -813,17 +856,31 @@ function bindSourceSelector(kind, src) {
     const chatAll = byId('chatall');
     const recent = byId('recent');
     const floors = byId('floors');
+    const ranges = byId('ranges');
+    const rangesInput = byId('ranges-input');
     const card = byId('card');
     const world = byId('world');
     const worldList = byId('worldlist');
     if (chatAll) chatAll.addEventListener('change', () => {
         src.chatAll = !!chatAll.checked;
         if (src.chatAll && recent) { recent.checked = false; src.recentChat = false; }
+        if (src.chatAll && ranges) { ranges.checked = false; src.ranges = false; }
         saveSourceSettings(kind, src);
     });
     if (recent) recent.addEventListener('change', () => {
         src.recentChat = !!recent.checked;
         if (src.recentChat && chatAll) { chatAll.checked = false; src.chatAll = false; }
+        if (src.recentChat && ranges) { ranges.checked = false; src.ranges = false; }
+        saveSourceSettings(kind, src);
+    });
+    if (ranges) ranges.addEventListener('change', () => {
+        src.ranges = !!ranges.checked;
+        if (src.ranges && chatAll) { chatAll.checked = false; src.chatAll = false; }
+        if (src.ranges && recent) { recent.checked = false; src.recentChat = false; }
+        saveSourceSettings(kind, src);
+    });
+    if (rangesInput) rangesInput.addEventListener('change', () => {
+        src.rangeText = rangesInput.value.trim();
         saveSourceSettings(kind, src);
     });
     if (floors) floors.addEventListener('change', () => {
@@ -850,11 +907,15 @@ function readSourceFromDom(kind, src) {
     const chatAll = byId('chatall');
     const recent = byId('recent');
     const floors = byId('floors');
+    const ranges = byId('ranges');
+    const rangesInput = byId('ranges-input');
     const card = byId('card');
     const world = byId('world');
     if (chatAll) src.chatAll = !!chatAll.checked;
     if (recent) src.recentChat = !!recent.checked;
     if (floors) { const n = Math.floor(Number(floors.value)); if (Number.isFinite(n) && n >= 1) src.recentFloors = n; }
+    if (ranges) src.ranges = !!ranges.checked;
+    if (rangesInput) src.rangeText = rangesInput.value.trim();
     if (card) src.card = !!card.checked;
     if (world) src.world = !!world.checked;
     const checks = document.querySelectorAll('.' + p + '-world-check');
@@ -1017,8 +1078,23 @@ async function generateText(systemPrompt, userPrompt, maxTokens) {
     return String(res).trim();
 }
 
+function getContextLimitTokens() {
+    const c = ctx();
+    try {
+        const s = getSettings();
+        const cs = c.chatCompletionSettings;
+        const useChatSettings = c.mainApi === 'openai' || s.modelMode === 'custom' || s.modelMode === 'connection';
+        if (useChatSettings && cs) {
+            const n = Number(cs.openai_max_context);
+            if (Number.isFinite(n) && n > 0) return n;
+        }
+    } catch { /* ignore */ }
+    const n = Number(c.maxContext);
+    return Number.isFinite(n) && n > 0 ? n : 8192;
+}
+
 function aiOutputBudget() {
-    const ctxMax = Number(ctx().maxContext) || 8192;
+    const ctxMax = getContextLimitTokens();
     const configured = Math.max(256, Number(getSettings().maxOutputTokens) || AI_MAX_TOKENS);
     // 给提示词/输入至少留约 3200 tokens 的空间，其余尽量给输出
     // （推理模型的思考过程也计入 output tokens）
@@ -1173,7 +1249,7 @@ function buildRoot() {
     const html = [
         '<div id="xx-root" class="xx-root inline-drawer">',
         '  <div class="inline-drawer-toggle inline-drawer-header">',
-        '    <span class="xx-title">随行友 <span id="xx-lib-count" class="xx-muted"></span></span>',
+        '    <span class="xx-title">随行友 <span class="xx-version">v' + PLUGIN_VERSION + '</span> <span id="xx-lib-count" class="xx-muted"></span></span>',
         '    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>',
         '  </div>',
         '  <div class="inline-drawer-content">',
@@ -1295,7 +1371,7 @@ function renderSettingsPanel() {
         '<div id="xx-jailbreak-preset-hint" class="xx-muted xx-small-line"></div>',
         '<label class="xx-field" id="xx-jailbreak-custom-row"><span>自定义破限文本（选“自定义文本”时生效）</span><textarea id="xx-set-jailbreak-custom" rows="3">' + esc(s.jailbreakCustom || '') + '</textarea></label>',
         '<label class="xx-check"><input type="checkbox" id="xx-set-jailbreak-chat"> 正常聊天注入随行友设定时也带上破限</label>',
-        '<div class="xx-muted xx-small-line">破甲文本原样取自预设的三种文本破甲；只拼进已有请求，不会多发请求。正常聊天里酒馆自己的预设照常生效。</div>',
+        '<div class="xx-muted xx-small-line">破限提示词只拼进已有请求，不会多发请求。正常聊天里酒馆自己的预设照常生效。</div>',
         '<div class="xx-muted xx-small-line">人物库保存在酒馆服务器端，电脑和 Termux 共用一份；设置随酒馆设置自动保存。</div>',
     ].join('\n');
     const modeSel = document.getElementById('xx-set-modelmode');
@@ -1313,12 +1389,12 @@ function renderSettingsPanel() {
     const updateScanMaxHint = () => {
         const hintEl = document.getElementById('xx-scanmax-hint');
         if (!hintEl) return;
-        const maxCtx = Number(ctx().maxContext) || 8192;
+        const maxCtx = getContextLimitTokens();
         const outTokens = aiOutputBudget();
         const jailLen = getJailbreakText().length;
         const contextRoom = Math.max(600, maxCtx - outTokens - 1600 - jailLen);
         const effective = Math.max(0, Math.min(s.scanMaxChars, contextRoom));
-        hintEl.textContent = '实际生效上限约 ' + effective + ' 字符（你填 ' + s.scanMaxChars + '；模型上下文 ' + maxCtx + ' tokens，其中为输出预留 ' + outTokens + '）。如果实际生效比填写小，改大也不会生效，需要在酒馆里提高上下文。';
+        hintEl.textContent = '实际生效上限约 ' + effective + ' 字符（你填 ' + s.scanMaxChars + '；模型上下文 ' + maxCtx + ' tokens，其中输出最大预留 ' + outTokens + ' tokens，只是上限、不会每次都占满）。如果实际生效比填写小，改大也不会生效，需要在酒馆里提高上下文。';
     };
     const syncRows = () => {
         const conn = s.modelMode === 'connection';
@@ -1590,7 +1666,7 @@ async function fillTokenEstimates() {
     const baseTok = await countTokens(buildInjection({ detailsMode: 'base', recentText: '' }));
     const allTok = await countTokens(buildInjection({ detailsMode: 'all', recentText: '' }));
     if (seq !== state.tokenSeq) return;
-    const maxCtx = Number(ctx().maxContext) || 0;
+    const maxCtx = getContextLimitTokens();
     totalEl.textContent = '常驻摘要约 ' + baseTok + ' tokens；全部细节都触发时约 ' + allTok + ' tokens' + (maxCtx ? '（上下文上限约 ' + maxCtx + '）' : '');
 }
 
@@ -1755,9 +1831,10 @@ async function runScan() {
     if (state.scanBusy) return;
     const c = ctx();
     const src = readSourceFromDom('scan', getSourceState('scan'));
-    const useChat = !!(src.chatAll || src.recentChat);
+    const useChat = !!(src.chatAll || src.recentChat || src.ranges);
     const useCard = !!src.card;
     const useWI = !!src.world;
+    if (src.ranges && !parseFloorRanges(src.rangeText).length) { notify('指定楼层格式不对，请填比如 1-26 7-48 或 5', 'warning'); return; }
     const wiNames = useWI ? (src.worlds || []).filter(n => getWorldNames().includes(n)) : [];
     const progress = (t) => { const el = document.getElementById('xx-scan-progress'); if (el) el.textContent = t; };
     if (!useChat && !useCard && !useWI) { notify('至少勾选一个扫描来源', 'warning'); return; }
@@ -1771,7 +1848,7 @@ async function runScan() {
     }
     const cardNames = cardSrc.names || [];
     const settings = getSettings();
-    const maxCtx = Number(c.maxContext) || 8192;
+    const maxCtx = getContextLimitTokens();
     const outTokens = aiOutputBudget();
     const jailLen = getJailbreakText().length;
     const reserved = outTokens + 1600 + jailLen;
@@ -1826,6 +1903,8 @@ async function runScan() {
     };
     const excludeName = String(c.name1 || '').trim();
     const found = new Map();
+    let chunkErrors = 0;
+    let lastError = null;
     try {
         for (let i = 0; i < chunks.length; i++) {
             progress(chunks.length > 1 ? '正在扫描 ' + (i + 1) + '/' + chunks.length + '…（请稍候）' : '正在扫描…（请稍候）');
@@ -1842,29 +1921,37 @@ async function runScan() {
                     if (found.has(key)) continue;
                     found.set(key, cand);
                 }
+                state.candidates = [...found.values()];
             } catch (err) {
+                chunkErrors++;
+                lastError = err;
                 logAiError('扫描', err, rawText);
-                throw err;
+                state.candidates = [...found.values()];
             }
         }
         state.candidates = [...found.values()];
         state.scanBusy = false;
-        if (trimNote) {
-            progress('本次发送约 ' + charsSent + ' 字（' + trimNote + '可在设置里打开「长内容自动分段扫描」跑完整版）');
-            notify(trimNote + '（可在设置里打开「长内容自动分段扫描」跑完整版）', 'warning');
-        } else {
-            progress('本次发送约 ' + charsSent + ' 字。');
+        const notes = [];
+        if (trimNote) notes.push(trimNote + '可在设置里打开「长内容自动分段扫描」跑完整版');
+        if (chunkErrors) notes.push(chunkErrors + ' 段扫描失败，已保留其余结果，详情看报错日志');
+        const suffix = notes.length ? '（' + notes.join('；') + '）' : '';
+        progress('本次发送约 ' + charsSent + ' 字' + suffix);
+        if (trimNote) notify(trimNote + '（可在设置里打开「长内容自动分段扫描」跑完整版）', 'warning');
+        if (chunkErrors) notify('有 ' + chunkErrors + ' 段扫描失败，已保留 ' + state.candidates.length + ' 个候选；详情看报错日志', state.candidates.length ? 'warning' : 'error');
+        if (!state.candidates.length) {
+            if (chunkErrors && lastError) { reportError(lastError); return; }
+            notify('没有发现可提取的人物，可以试试勾选角色卡或世界书', 'info'); return;
         }
-        if (!state.candidates.length) { notify('没有发现可提取的人物，可以试试勾选角色卡或世界书', 'info'); return; }
         renderCandidates();
         notify('扫描完成，共 ' + state.candidates.length + ' 个候选人物', 'success');
     } catch (e) {
         state.scanBusy = false;
-        progress('扫描失败：' + (e && e.message ? e.message : e));
+        state.candidates = [...found.values()];
+        if (state.candidates.length) renderCandidates();
+        progress('扫描中断：' + (e && e.message ? e.message : e) + (state.candidates.length ? '（已保留前面找到的 ' + state.candidates.length + ' 个候选）' : ''));
         reportError(e);
     }
 }
-
 function renderCandidates() {
     const box = document.getElementById('xx-candidates');
     if (!box) return;
@@ -2053,6 +2140,7 @@ async function handleEnrichRun() {
     state.enrich.fields = keys;
     state.enrich.instruction = String(document.getElementById('xx-enrich-instruction')?.value || '').trim();
     const enrSrc = readSourceFromDom('enrich', getSourceState('enrich'));
+    if (enrSrc.ranges && !parseFloorRanges(enrSrc.rangeText).length) { notify('指定楼层格式不对，请填比如 1-26 7-48 或 5', 'warning'); return; }
     saveSourceSettings('enrich', enrSrc);
     const s = getSettings();
     s.enrichFields = keys.slice();
@@ -2069,7 +2157,7 @@ function renderEnrichLoading() {
 async function buildEnrichSourceText() {
     const src = getSourceState('enrich');
     const c = ctx();
-    const chatSrc = (src.chatAll || src.recentChat) ? getChatSourceForSelection(src) : { text: '', count: 0, blocks: [], scopeNote: '' };
+    const chatSrc = (src.chatAll || src.recentChat || src.ranges) ? getChatSourceForSelection(src) : { text: '', count: 0, blocks: [], scopeNote: '' };
     const cardSrc = src.card ? getCardSource() : { text: '', names: [] };
     let worldText = '';
     const wiNames = src.world ? (src.worlds || []).filter(n => getWorldNames().includes(n)) : [];
@@ -2077,7 +2165,7 @@ async function buildEnrichSourceText() {
         const w = await collectWorldSource(wiNames);
         worldText = w.text;
     }
-    const maxCtx = Number(c.maxContext) || 8192;
+    const maxCtx = getContextLimitTokens();
     const outTokens = aiOutputBudget();
     const jailLen = getJailbreakText().length;
     const cap = Math.max(200, Number(getSettings().scanMaxChars) || 40000);
