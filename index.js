@@ -1020,7 +1020,10 @@ async function generateText(systemPrompt, userPrompt, maxTokens) {
 function aiOutputBudget() {
     const ctxMax = Number(ctx().maxContext) || 8192;
     const configured = Math.max(256, Number(getSettings().maxOutputTokens) || AI_MAX_TOKENS);
-    return Math.max(256, Math.min(configured, Math.floor(ctxMax * 0.3)));
+    // 给提示词/输入至少留约 3200 tokens 的空间，其余尽量给输出
+    // （推理模型的思考过程也计入 output tokens）
+    const room = Math.max(256, ctxMax - 3200);
+    return Math.max(256, Math.min(configured, room));
 }
 
 function parseKeywordList(str) {
@@ -1277,8 +1280,9 @@ function renderSettingsPanel() {
         '<label class="xx-field"><span>新人物默认注入方式（每人都能单独改）</span><select id="xx-set-defaultinjection">' + modeOptions + '</select></label>',
         '<div class="xx-section-title">扫描</div>',
         '<label class="xx-field"><span>单次扫描 / 完善最多读取多少字符（两者共用，默认 40000，实际还受模型上下文限制）</span><input id="xx-set-scanmax" type="number" min="200" step="1000" value="' + esc(String(s.scanMaxChars)) + '"></label>',
-        '<label class="xx-field"><span>每次 AI 最多输出多少 tokens（默认 8192；太少会把人物列表截断）</span><input id="xx-set-maxtokens" type="number" min="256" step="256" value="' + esc(String(s.maxOutputTokens)) + '"></label>',
+        '<label class="xx-field"><span>每次 AI 最多输出多少 tokens（默认 8192；推理模型的思考也算在里面，太少会空回复或截断 JSON）</span><input id="xx-set-maxtokens" type="number" min="256" step="256" value="' + esc(String(s.maxOutputTokens)) + '"></label>',
         '<div id="xx-scanmax-hint" class="xx-muted xx-small-line"></div>',
+        '<div class="xx-muted xx-small-line">推理模型会把思考过程算进输出 tokens；如果报 empty reply、推理占满输出或 JSON 截断，把酒馆的最大上下文（Max Context）调大，输出预算会随之提高；或者换非推理模型。</div>',
         '<label class="xx-check"><input type="checkbox" id="xx-set-scanchunked"> 长内容自动分段扫描（会多次请求模型；默认关闭，只发一次请求）</label>',
         '<div class="xx-section-title">破限</div>',
         '<label class="xx-check"><input type="checkbox" id="xx-set-jailbreak"> 扫描 / 完善时带上破限（不增加请求次数）</label>',
