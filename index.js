@@ -292,7 +292,13 @@ function parseJsonFromText(text) {
     const raw = String(text).trim();
     const cleaned = stripModelWrappers(raw);
     const direct = tryParseJsonLoose(cleaned);
-    if (direct.ok) return direct.value;
+    if (direct.ok) {
+        if (typeof direct.value === 'string') {
+            const inner = tryParseJsonLoose(direct.value);
+            if (inner.ok) return inner.value;
+        }
+        return direct.value;
+    }
     const fragments = extractBalancedJsonFragments(cleaned);
     const parsed = [];
     for (const fragment of fragments) {
@@ -358,9 +364,9 @@ function getFieldValueDeep(obj, key, depth = 0) {
         }
         return undefined;
     }
-    if (Object.prototype.hasOwnProperty.call(obj, key) && typeof obj[key] !== 'object') return obj[key];
+    if (Object.prototype.hasOwnProperty.call(obj, key) && (typeof obj[key] !== 'object' || obj[key] === null || Array.isArray(obj[key]))) return obj[key];
     const label = FIELD_LABELS[key];
-    if (label && Object.prototype.hasOwnProperty.call(obj, label) && typeof obj[label] !== 'object') return obj[label];
+    if (label && Object.prototype.hasOwnProperty.call(obj, label) && (typeof obj[label] !== 'object' || obj[label] === null || Array.isArray(obj[label]))) return obj[label];
     for (const value of Object.values(obj)) {
         if (value && typeof value === 'object') {
             const found = getFieldValueDeep(value, key, depth + 1);
@@ -1413,6 +1419,7 @@ function renderSettingsPanel() {
         persistSettings();
         syncRows();
         updateModelLine();
+        updateScanMaxHint();
     });
     if (customUrl) customUrl.addEventListener('change', () => { s.customApiUrl = customUrl.value.trim(); persistSettings(); updateModelLine(); });
     if (customKey) customKey.addEventListener('change', () => { s.customApiKey = customKey.value.trim(); persistSettings(); });
